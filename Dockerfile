@@ -11,7 +11,7 @@ ARG PYTHON_VERSION=3.12
 # PyTorch wheel index (cu132 = default CUDA for PyTorch >= 2.15; cu130 stops at 2.14.1)
 ARG TORCH_INDEX=cu132
 # ComfyUI git ref (tag or branch). Use "master" for bleeding edge.
-ARG COMFYUI_REF=v0.46.3
+ARG COMFYUI_REF=v0.49.1
 
 ENV DEBIAN_FRONTEND=noninteractive \
     PYTHONUNBUFFERED=1 \

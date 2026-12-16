@@ -187,7 +187,7 @@ The first start downloads PyTorch (~4 GB) into the `venv` dataset: follow it in 
 | --- | --- | --- |
 | `PYTHON_VERSION` | `3.12` | Python used for the venv (`3.13` is the version recommended by ComfyUI) |
 | `TORCH_INDEX` | `cu132` | PyTorch wheel index (`cu132`, `cu134`...) |
-| `COMFYUI_REF` | `v0.46.3` | ComfyUI tag or branch (`master` for bleeding edge) |
+| `COMFYUI_REF` | `v0.49.1` | ComfyUI tag or branch (`master` for bleeding edge) |
 
 ```bash
 docker build --build-arg PYTHON_VERSION=3.13 -t comfyui:py313 .
