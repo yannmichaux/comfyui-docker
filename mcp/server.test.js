@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createServer, request } from "node:http";
 import { after, before, beforeEach, test } from "node:test";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { describeManual, describeModel } from "./describe.js";
@@ -232,3 +233,112 @@ test("custom node details show every argument on one line", () => {
   assert.match(shown, /third-party code/);
   assert.match(shown, /id: a b • ref: main/);
 });
+
+/** A gateway in front of a fake ComfyUI. */
+async function withComfy(models, run, options = {}) {
+  const uploads = [];
+  const comfy = createServer(async (req, res) => {
+    const folder = req.url.match(/^\/models\/(\w+)$/)?.[1];
+    if (folder) return res.end(JSON.stringify(models[folder] ?? []));
+    const chunks = [];
+    for await (const chunk of req) chunks.push(chunk);
+    const form = await new Response(Buffer.concat(chunks), {
+      headers: { "content-type": req.headers["content-type"] },
+    }).formData();
+    const file = form.get("image");
+    uploads.push({ url: req.url, headers: req.headers, bytes: Buffer.from(await file.arrayBuffer()) });
+    res.setHeader("content-type", "application/json");
+    res.end(JSON.stringify({ name: file.name, subfolder: "", type: "input" }));
+  });
+  await new Promise((r) => comfy.listen(0, "127.0.0.1", r));
+  const [server, address] = await listen({ comfyUrl: `http://127.0.0.1:${comfy.address().port}`, ...options });
+  try {
+    await run(address, uploads);
+  } finally {
+    for (const s of [server, comfy]) {
+      s.closeAllConnections();
+      s.close();
+    }
+  }
+}
+const KLEIN = {
+  diffusion_models: ["wan.safetensors", "flux-2-klein-base-4b.safetensors", "flux-2-klein-4b.safetensors"],
+  vae: ["ae.safetensors", "flux2-vae.safetensors"],
+  text_encoders: ["qwen_3_8b.safetensors", "qwen_3_4b.safetensors"],
+};
+async function edit(address, args) {
+  const client = new Client({ name: "test", version: "1" }, { versionNegotiation: { mode: "legacy" } });
+  await client.connect(new StreamableHTTPClientTransport(address));
+  const { tools } = await client.listTools();
+  assert.ok(tools.some((t) => t.name === "edit_image"));
+  const result = await client.callTool({ name: "edit_image", arguments: args });
+  await client.close();
+  return result;
+}
+
+test("edit_image queues an edit with the installed models", () =>
+  withComfy(KLEIN, async (address) => {
+    assert.equal(said(await edit(address, { image: "a.png", instruction: "make it blue", seed: 7 })), "done");
+    assert.equal(calls[0].name, "enqueue_workflow");
+    assert.equal(calls[0].args.action, "enqueue");
+    const nodes = Object.values(calls[0].args.workflow);
+    const inputs = (type) => nodes.find((n) => n.class_type === type).inputs;
+    assert.equal(inputs("UNETLoader").unet_name, "flux-2-klein-4b.safetensors");
+    assert.equal(inputs("CLIPLoader").clip_name, "qwen_3_4b.safetensors");
+    assert.equal(inputs("VAELoader").vae_name, "flux2-vae.safetensors");
+    assert.equal(inputs("LoadImage").image, "a.png");
+    assert.equal(inputs("CLIPTextEncode").text, "make it blue");
+    assert.equal(inputs("RandomNoise").noise_seed, 7);
+  }));
+
+test("edit_image: bad arguments and missing models queue nothing", async () => {
+  await withComfy(KLEIN, async (address) => {
+    assert.equal((await edit(address, { image: "a.png" })).isError, true);
+    assert.equal((await edit(address, { image: "a.png", instruction: "x", seed: -1 })).isError, true);
+  });
+  await withComfy({ vae: KLEIN.vae }, async (address) => {
+    const result = await edit(address, { image: "a.png", instruction: "x" });
+    assert.equal(result.isError, true);
+    assert.match(said(result), /Klein.*text encoder/);
+  });
+  assert.equal(calls.length, 0);
+});
+
+test("/upload/image passes the file on, but not the credentials", () =>
+  withComfy(
+    KLEIN,
+    async (address, uploads) => {
+      const file = Buffer.alloc(3_000_000, 7);
+      const type = "multipart/form-data; boundary=X";
+      const form = Buffer.concat([
+        Buffer.from('--X\r\nContent-Disposition: form-data; name="image"; filename="a.png"\r\nContent-Type: image/png\r\n\r\n'),
+        file,
+        Buffer.from("\r\n--X--\r\n"),
+      ]);
+      // fetch() adds browser headers, which this endpoint refuses.
+      const send = (headers, method = "POST") =>
+        new Promise((resolve, reject) => {
+          const req = request(new URL("/upload/image", address), { method, headers }, async (res) => {
+            const chunks = [];
+            for await (const chunk of res) chunks.push(chunk);
+            resolve({ status: res.statusCode, body: JSON.parse(Buffer.concat(chunks)) });
+          });
+          req.on("error", reject);
+          req.end(method === "POST" && headers["content-type"] === type && headers.ok ? form : undefined);
+        });
+      const auth = { authorization: "Bearer s3cret", "content-type": type };
+      assert.equal((await send({ "content-type": type })).status, 401);
+      assert.equal((await send({ ...auth, origin: "https://evil.example" })).status, 403);
+      assert.equal((await send({ ...auth, "sec-fetch-site": "cross-site" })).status, 403);
+      assert.equal((await send({ ...auth, "content-type": "text/plain" })).status, 415);
+      assert.equal((await send(auth, "GET")).status, 405);
+      assert.equal(uploads.length, 0);
+
+      const sent = await send({ ...auth, ok: "1" });
+      assert.deepEqual([sent.status, sent.body.name], [200, "a.png"]);
+      assert.equal(uploads[0].url, "/upload/image");
+      assert.ok(uploads[0].bytes.equals(file));
+      assert.equal(uploads[0].headers.authorization, undefined);
+    },
+    { token: "s3cret" },
+  ));
