@@ -1,3 +1,11 @@
+# MCP server for Claude (see mcp/), built apart so that npm stays out of the final image
+FROM node:26-slim AS mcp
+WORKDIR /opt/mcp
+COPY mcp/package.json mcp/package-lock.json ./
+RUN npm ci --no-audit --no-fund
+COPY mcp/*.js ./
+RUN rm -f *.test.js
+
 # CUDA libraries come from the PyTorch wheels (nvidia-* pip packages), so a plain
 # Ubuntu base is enough. Using nvidia/cuda:*-runtime would add ~3 GB of duplicated
 # libraries and force a host driver >= the image's CUDA version (NVIDIA_REQUIRE_CUDA).
@@ -24,7 +32,9 @@ ENV DEBIAN_FRONTEND=noninteractive \
     TORCH_INDEX=${TORCH_INDEX} \
     NVIDIA_VISIBLE_DEVICES=all \
     NVIDIA_DRIVER_CAPABILITIES=compute,utility,graphics,video \
-    COMFYUI_PORT=8188
+    COMFYUI_PORT=8188 \
+    COMFYUI_MCP_ENABLED=true \
+    COMFYUI_MCP_PORT=9100
 
 # 1. Base system dependencies (build tools for 3D nodes, OpenGL/EGL, ffmpeg)
 RUN apt-get update && apt-get install -y --no-install-recommends \
@@ -59,9 +69,15 @@ RUN mkdir -p /app/comfyui/input \
     /app/comfyui/custom_nodes \
     /app/comfyui/user/default
 
-EXPOSE 8188
+EXPOSE 8188 9100
 
-# 5. Entrypoint (creates/updates the venv stored in the /app/venv volume)
+# 5. MCP server
+COPY --from=mcp /usr/local/bin/node /usr/local/bin/node
+COPY --from=mcp /opt/mcp /opt/mcp
+# Fail the build rather than ship an MCP server that cannot start
+RUN cd /opt/mcp && node -e 'import("./server.js").then(() => { require("sharp"); new (require("better-sqlite3"))(":memory:"); })'
+
+# 6. Entrypoint (creates/updates the venv stored in the /app/venv volume)
 COPY --chmod=755 entrypoint.sh /app/entrypoint.sh
 
 ENTRYPOINT ["/app/entrypoint.sh"]

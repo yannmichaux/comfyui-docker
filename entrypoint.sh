@@ -51,6 +51,27 @@ fi
 echo "📦 Syncing ComfyUI and ComfyUI-Manager requirements..."
 uvpip -r "$COMFY/requirements.txt" -r "$COMFY/manager_requirements.txt"
 
+# MCP server for Claude: a separate process, so that a crash never touches ComfyUI
+case "${COMFYUI_MCP_ENABLED:-true}" in
+    true|1|yes|on)
+        echo "🤖 Starting the MCP server on port ${COMFYUI_MCP_PORT:-9100} (COMFYUI_MCP_ENABLED=false to disable)..."
+        (
+            export COMFYUI_URL="http://127.0.0.1:${COMFYUI_PORT}" COMFYUI_PATH="$COMFY" COMFYUI_PYTHON="$VENV_PY"
+            # Same volume as the models: downloads are hard-linked into place instead of copied
+            export COMFYUI_DOWNLOAD_CACHE_DIR="${COMFYUI_DOWNLOAD_CACHE_DIR:-$COMFY/models/.mcp-cache}"
+            export COMFYUI_LRU_CACHE_SIZE_GB="${COMFYUI_LRU_CACHE_SIZE_GB:-1}"
+            # The version is pinned by the image, and the sidebar panel is not used
+            export COMFYUI_MCP_AUTO_UPDATE_DISABLE=1 COMFYUI_MCP_PANEL_AUTOINSTALL=0
+            while true; do
+                node /opt/mcp/server.js || true
+                echo "[mcp] stopped, restarting in 10 s"
+                sleep 10
+            done
+        ) &
+        ;;
+    *) echo "🤖 MCP server disabled (COMFYUI_MCP_ENABLED=${COMFYUI_MCP_ENABLED})" ;;
+esac
+
 echo "🚀 Starting ComfyUI on port ${COMFYUI_PORT}..."
 cd "$COMFY"
 # Extra ComfyUI flags: COMFYUI_ARGS env (e.g. "--lowvram --preview-method auto") and/or container command

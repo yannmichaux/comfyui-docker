@@ -21,6 +21,7 @@ This project provides a production-ready Docker image for running **ComfyUI** wi
 - 📂 Clean volume structure for `input`, `output`, and `models`
 - 🖥️ Multi-arch: `linux/amd64` and `linux/arm64`
 - 🌐 Web UI exposed on port **8188**
+- 🤖 MCP server for **Claude** and **Claude Code** on port **9100** ([details](#-mcp-server-claude--claude-code))
 
 ---
 
@@ -47,7 +48,7 @@ The image includes:
   - ComfyUI (pinned release tag, cloned into `/app/comfyui`)
   - ComfyUI Manager (pip package from `manager_requirements.txt`)
 - **Ports**
-  - Exposes port `8188`
+  - Exposes port `8188` (web UI) and `9100` (MCP server)
 
 ---
 
@@ -81,6 +82,7 @@ docker run -d \
   --gpus all \
   --name comfyui \
   -p 8188:8188 \
+  -p 9100:9100 \
   -v /mnt/comfy/input:/app/comfyui/input \
   -v /mnt/comfy/output:/app/comfyui/output \
   -v /mnt/comfy/models:/app/comfyui/models \
@@ -95,6 +97,12 @@ Access ComfyUI:
 http://localhost:8188
 ```
 
+Connect Claude Code (optional, see [MCP server](#-mcp-server-claude--claude-code)):
+
+```bash
+claude mcp add --transport http comfyui http://localhost:9100/mcp
+```
+
 ---
 
 ## 🐳 docker-compose Example
@@ -107,6 +115,7 @@ services:
     restart: unless-stopped
     ports:
       - 8188:8188
+      - 9100:9100   # MCP server for Claude, no authentication by default
     volumes:
       - /mnt/comfy/input:/app/comfyui/input
       - /mnt/comfy/output:/app/comfyui/output
@@ -140,8 +149,60 @@ Changing `TORCH_INDEX` reinstalls PyTorch in the existing venv on next start.
 | `TORCH_INDEX` | `cu132` | PyTorch wheel index, see the table above |
 | `COMFYUI_ARGS` | *(empty)* | Extra ComfyUI flags, e.g. `--lowvram --preview-method auto` |
 | `COMFYUI_PORT` | `8188` | Port ComfyUI listens on inside the container |
+| `COMFYUI_MCP_ENABLED` | `true` | Set to `false` to turn the MCP server off |
+| `COMFYUI_MCP_PORT` | `9100` | Port the MCP server listens on inside the container |
+| `COMFYUI_MCP_HTTP_TOKEN` | *(empty)* | Require this token on the MCP server (`Authorization: Bearer` or `X-API-Key`) |
+| `HUGGINGFACE_TOKEN` / `CIVITAI_API_TOKEN` | *(empty)* | Let the MCP server download gated models |
+
+> ⚠️ Do not put `--disable-api-nodes` in `COMFYUI_ARGS` just to hide the paid nodes: it is now an alias of `--offline`, which also blocks the web UI's internet access (missing-model detection breaks). Use `--disable-partner-nodes`.
 
 Extra flags can also be passed as the container command (`docker run ... yannmichaux/comfyui:latest --cpu`).
+
+---
+
+## 🤖 MCP server (Claude & Claude Code)
+
+The image runs an [MCP](https://modelcontextprotocol.io) server next to ComfyUI, so Claude can run any workflow, look at the results, and find and download the models a request needs. It is [`comfyui-mcp`](https://github.com/artokun/comfyui-mcp) behind a small gateway ([`mcp/`](mcp)) that limits what it can do and asks for your approval.
+
+| Claude wants to | What happens |
+| --- | --- |
+| Run, build or save workflows, search models and nodes | Runs directly |
+| Download a model | You see its name, size, folder and source, and approve it |
+| Install, update or remove a custom node, delete a model, clear the queue | You approve it manually |
+| Update ComfyUI, restart it, publish files or issues, rent GPUs | Disabled |
+
+Approval requests need a Claude app that supports MCP forms (protocol `2026-07-28`). With an older client, custom nodes are refused, and Claude has to show you the model in the conversation before it can download it: that last step relies on Claude, not on a form.
+
+**Publish the port** (`9100:9100`, as in the examples), then connect:
+
+```bash
+claude mcp add --transport http comfyui http://<host>:9100/mcp
+```
+
+Claude on the web and mobile connects from the internet: add `https://<your-domain>/mcp` under **Settings → Connectors → Add custom connector**.
+
+### Security
+
+Like ComfyUI, the MCP server has **no authentication by default**. Only publish its port on a network you trust, set `COMFYUI_MCP_HTTP_TOKEN`, or put it behind an authenticating proxy. With `network_mode: host`, the port is open as soon as the container starts.
+
+### Behind Cloudflare Access
+
+1. Route a separate hostname (e.g. `comfy-mcp.example.com`) of your tunnel to port `9100`.
+2. Create a [service token](https://developers.cloudflare.com/cloudflare-one/access-controls/service-credentials/service-tokens/), and a self-hosted Access application for that hostname with a **Service Auth** policy that includes the token.
+3. Set `read_service_tokens_from_header` to `Authorization` on the application (API only, see [the Cloudflare docs](https://developers.cloudflare.com/cloudflare-one/access-controls/service-credentials/service-tokens/#authenticate-with-a-single-header)).
+4. In Claude, add this request header to the connector. Leave `COMFYUI_MCP_HTTP_TOKEN` empty, since it uses the same header.
+
+```text
+Authorization: {"cf-access-client-id": "<CLIENT_ID>", "cf-access-client-secret": "<CLIENT_SECRET>"}
+```
+
+For Claude Code, pass the same header with `--header`.
+
+### Good to know
+
+- Custom nodes only load after a ComfyUI restart, which Claude cannot trigger.
+- Released custom nodes are installed by ComfyUI-Manager. For a Git URL it refuses (its default when ComfyUI listens on the network), the MCP server clones the repository itself: your approval is then the only safeguard, so check the URL. `nightly` versions of registry nodes and the `fix` action stay blocked by ComfyUI-Manager.
+- Claude cannot send its own images to ComfyUI: upload them in the web UI first.
 
 ---
 
@@ -159,6 +220,7 @@ services:
     restart: unless-stopped
     ports:
       - 8188:8188
+      - 9100:9100   # MCP server for Claude, no authentication by default
     environment:
       - NVIDIA_VISIBLE_DEVICES=all
       # - TORCH_INDEX=cu130   # fallback if your driver is too old for cu132 (PyTorch 2.14.1)
@@ -223,4 +285,5 @@ See the [LICENSE](LICENSE) file for details.
 
 - [ComfyUI](https://github.com/comfyanonymous/ComfyUI)
 - [ComfyUI Manager](https://github.com/Comfy-Org/ComfyUI-Manager)
+- [comfyui-mcp](https://github.com/artokun/comfyui-mcp)
 - [NVIDIA CUDA Images](https://hub.docker.com/r/nvidia/cuda)
