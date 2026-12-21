@@ -2,7 +2,8 @@
 FROM node:26-slim AS mcp
 WORKDIR /opt/mcp
 COPY mcp/package.json mcp/package-lock.json ./
-RUN npm ci --no-audit --no-fund
+# Native modules ship prebuilt binaries: without this flag npm would try to compile them
+RUN npm ci --ignore-scripts --no-audit --no-fund
 COPY mcp/*.js ./
 RUN rm -f *.test.js
 
