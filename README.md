@@ -166,7 +166,7 @@ The image runs an [MCP](https://modelcontextprotocol.io) server next to ComfyUI,
 
 | Claude wants to | What happens |
 | --- | --- |
-| Run, build or save workflows, search models and nodes | Runs directly |
+| Run, build or save workflows, edit images, search models and nodes | Runs directly |
 | Download a model | You see its name, size, folder and source, and approve it |
 | Install, update or remove a custom node, delete a model, clear the queue | You approve it manually |
 | Update ComfyUI, restart it, publish files or issues, rent GPUs | Disabled |
@@ -202,7 +202,8 @@ For Claude Code, pass the same header with `--header`.
 
 - Custom nodes only load after a ComfyUI restart, which Claude cannot trigger.
 - Released custom nodes are installed by ComfyUI-Manager. For a Git URL it refuses (its default when ComfyUI listens on the network), the MCP server clones the repository itself: your approval is then the only safeguard, so check the URL. `nightly` versions of registry nodes and the `fix` action stay blocked by ComfyUI-Manager.
-- Claude cannot send its own images to ComfyUI: upload them in the web UI first.
+- To edit your own image ("make the bananas blue"), Claude Code sends the file to `/upload/image` on the MCP port, then calls `edit_image`. Claude on the web and mobile cannot send files: drop the image in the ComfyUI web UI and give Claude its name.
+- `edit_image` uses FLUX.2 Klein (distilled), its VAE and its Qwen 3 text encoder. If they are missing, Claude offers to download them.
 
 ---
 
