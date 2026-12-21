@@ -193,7 +193,7 @@ For Claude Code, pass the same header with `--header`.
 ### Good to know
 
 - Custom nodes only load after a ComfyUI restart, which Claude cannot trigger.
-- ComfyUI-Manager itself refuses installs when ComfyUI listens on the network, unless its `network_mode` is `personal_cloud`. The image does not change that setting.
+- Released custom nodes are installed by ComfyUI-Manager. For a Git URL it refuses (its default when ComfyUI listens on the network), the MCP server clones the repository itself: your approval is then the only safeguard, so check the URL. `nightly` versions of registry nodes and the `fix` action stay blocked by ComfyUI-Manager.
 - Claude cannot send its own images to ComfyUI: upload them in the web UI first.
 
 ---
