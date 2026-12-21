@@ -82,6 +82,7 @@ docker run -d \
   --gpus all \
   --name comfyui \
   -p 8188:8188 \
+  -p 9100:9100 \
   -v /mnt/comfy/input:/app/comfyui/input \
   -v /mnt/comfy/output:/app/comfyui/output \
   -v /mnt/comfy/models:/app/comfyui/models \
@@ -96,6 +97,12 @@ Access ComfyUI:
 http://localhost:8188
 ```
 
+Connect Claude Code (optional, see [MCP server](#-mcp-server-claude--claude-code)):
+
+```bash
+claude mcp add --transport http comfyui http://localhost:9100/mcp
+```
+
 ---
 
 ## 🐳 docker-compose Example
@@ -108,6 +115,7 @@ services:
     restart: unless-stopped
     ports:
       - 8188:8188
+      - 9100:9100   # MCP server for Claude, no authentication by default
     volumes:
       - /mnt/comfy/input:/app/comfyui/input
       - /mnt/comfy/output:/app/comfyui/output
@@ -165,7 +173,7 @@ The image runs an [MCP](https://modelcontextprotocol.io) server next to ComfyUI,
 
 Approval requests need a Claude app that supports MCP forms (protocol `2026-07-28`). With an older client, custom nodes are refused, and Claude has to show you the model in the conversation before it can download it: that last step relies on Claude, not on a form.
 
-**Publish the port** by adding `9100:9100` to the `ports` of the container, then connect:
+**Publish the port** (`9100:9100`, as in the examples), then connect:
 
 ```bash
 claude mcp add --transport http comfyui http://<host>:9100/mcp
@@ -212,6 +220,7 @@ services:
     restart: unless-stopped
     ports:
       - 8188:8188
+      - 9100:9100   # MCP server for Claude, no authentication by default
     environment:
       - NVIDIA_VISIBLE_DEVICES=all
       # - TORCH_INDEX=cu130   # fallback if your driver is too old for cu132 (PyTorch 2.14.1)
